@@ -106,6 +106,35 @@ export function ListCard({ icon: Icon, title, description, href = "#" }: ListCar
   );
 }
 
+export function SkeletonTable({ rows = 4, cols = 4 }: { rows?: number; cols?: number }) {
+  return (
+    <div className="overflow-hidden rounded-[20px] border border-border bg-panel-strong">
+      <table className="w-full border-collapse">
+        <thead>
+          <tr className="border-b border-border bg-panel">
+            {Array.from({ length: cols }).map((_, i) => (
+              <th key={i} className="px-4 py-3">
+                <div className="h-3 w-20 rounded-full bg-border animate-pulse" />
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {Array.from({ length: rows }).map((_, ri) => (
+            <tr key={ri} className="border-b border-border last:border-b-0">
+              {Array.from({ length: cols }).map((_, ci) => (
+                <td key={ci} className="px-4 py-4">
+                  <div className={`h-3 rounded-full bg-border animate-pulse ${ci === 0 ? "w-32" : "w-16"}`} style={{ animationDelay: `${(ri * cols + ci) * 50}ms` }} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 type MiniTableProps = {
   columns: string[];
   rows: string[][];

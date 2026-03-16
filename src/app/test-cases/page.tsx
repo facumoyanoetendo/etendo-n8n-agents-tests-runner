@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Plus, Pencil, Trash2, X, ChevronDown, Tag, Loader2, AlertTriangle } from "lucide-react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Plus, Pencil, Trash2, X, Copy, ChevronDown, Tag, Loader2, AlertTriangle } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
-import { StatCard } from "@/components/ui";
+import { StatCard, SkeletonTable } from "@/components/ui";
 
-type Agent = { id: string; name: string; slug: string };
+type InputField = { key: string; label: string; type: "text" | "textarea"; required?: boolean; placeholder?: string };
+type Agent = { id: string; name: string; slug: string; inputSchema: InputField[] | null };
 type TestCase = {
   id: string;
   agentId: string;
@@ -21,7 +23,14 @@ type TestCase = {
 
 type EvalCheck = { name: string; severity: string; description: string };
 
-const emptyInput = { context: "", issueKey: "", issueId: "", summary: "", latestCustomerMessage: "" };
+const JIRA_LEGACY_FIELDS: InputField[] = [
+  { key: "issueKey", label: "Issue Key", type: "text", placeholder: "ESD-2002" },
+  { key: "issueId", label: "Issue ID", type: "text", placeholder: "200200" },
+  { key: "summary", label: "Summary", type: "text" },
+  { key: "context", label: "Context (contenido del ticket)", type: "textarea" },
+  { key: "latestCustomerMessage", label: "Último mensaje del cliente", type: "textarea" },
+];
+
 const emptyEval = {
   expectedEscalation: null as boolean | null,
   expectedContainsAll: [] as string[],
@@ -32,8 +41,15 @@ const emptyEval = {
 };
 
 export default function TestCasesPage() {
+  return <Suspense><TestCasesPageInner /></Suspense>;
+}
+
+function TestCasesPageInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
   const [agents, setAgents] = useState<Agent[]>([]);
-  const [selectedAgentId, setSelectedAgentId] = useState<string>("");
+  const [selectedAgentId, setSelectedAgentId] = useState<string>(searchParams.get("agentId") || "");
   const [cases, setCases] = useState<TestCase[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -46,18 +62,26 @@ export default function TestCasesPage() {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [description, setDescription] = useState("");
-  const [tags, setTags] = useState("");
-  const [input, setInput] = useState(emptyInput);
+  const [tagList, setTagList] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState("");
+  const [inputValues, setInputValues] = useState<Record<string, string>>({});
   const [evalState, setEvalState] = useState(emptyEval);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const didInitAgent = useRef(false);
 
   const fetchAgents = useCallback(async () => {
     const res = await fetch("/api/agents");
-    const data = await res.json();
+    const data: Agent[] = await res.json();
     setAgents(data);
-    if (data.length > 0 && !selectedAgentId) setSelectedAgentId(data[0].id);
-  }, [selectedAgentId]);
+    if (data.length > 0 && !didInitAgent.current) {
+      didInitAgent.current = true;
+      const fromUrl = searchParams.get("agentId");
+      const initial = fromUrl && data.some((a) => a.id === fromUrl) ? fromUrl : data[0].id;
+      setSelectedAgentId(initial);
+    }
+  }, [searchParams]);
 
   const fetchCases = useCallback(async () => {
     if (!selectedAgentId) return;
@@ -69,19 +93,41 @@ export default function TestCasesPage() {
   }, [selectedAgentId]);
 
   useEffect(() => { fetchAgents(); }, [fetchAgents]);
-  useEffect(() => { fetchCases(); setActiveTagFilter(null); }, [fetchCases]);
+  useEffect(() => {
+    fetchCases();
+    setActiveTagFilter(null);
+    // Sync agentId to URL
+    if (selectedAgentId) {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("agentId", selectedAgentId);
+      router.replace(`?${params.toString()}`, { scroll: false });
+    }
+  }, [fetchCases]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function autoSlug(n: string) {
     return n.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/(^_|_$)/g, "");
   }
 
+  function getFieldsForAgent(agentId: string): InputField[] {
+    const agent = agents.find((a) => a.id === agentId);
+    if (agent && Array.isArray(agent.inputSchema) && agent.inputSchema.length > 0) {
+      return agent.inputSchema;
+    }
+    return JIRA_LEGACY_FIELDS;
+  }
+
+  function emptyInputValues(fields: InputField[]): Record<string, string> {
+    return Object.fromEntries(fields.map((f) => [f.key, ""]));
+  }
+
   function openCreate() {
     setEditingId(null);
-    setName(""); setSlug(""); setDescription(""); setTags("");
-    setInput(emptyInput);
+    setName(""); setSlug(""); setDescription("");
+    setTagList([]); setTagInput("");
+    setInputValues(emptyInputValues(getFieldsForAgent(selectedAgentId)));
     setEvalState(emptyEval);
     setShowForm(true);
-    setError(null);
+    setFormError(null);
   }
 
   function openEdit(tc: TestCase) {
@@ -89,15 +135,10 @@ export default function TestCasesPage() {
     setName(tc.name);
     setSlug(tc.slug);
     setDescription(tc.description || "");
-    setTags(tc.tags.join(", "));
-    const inp = tc.inputPayload || {};
-    setInput({
-      context: String(inp.context || ""),
-      issueKey: String(inp.issueKey || ""),
-      issueId: String(inp.issueId || ""),
-      summary: String(inp.summary || ""),
-      latestCustomerMessage: String(inp.latestCustomerMessage || ""),
-    });
+    setTagList(tc.tags);
+    setTagInput("");
+    const inp = (tc.inputPayload ?? {}) as Record<string, string>;
+    setInputValues(Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, String(v ?? "")])));
     const ev = tc.evaluationChecks || {};
     setEvalState({
       expectedEscalation: typeof ev.expectedEscalation === "boolean" ? ev.expectedEscalation : null,
@@ -108,19 +149,41 @@ export default function TestCasesPage() {
       checks: Array.isArray(ev.checks) ? ev.checks : [],
     });
     setShowForm(true);
-    setError(null);
+    setFormError(null);
+  }
+
+  function openDuplicate(tc: TestCase) {
+    setEditingId(null);
+    setName(tc.name + " (copia)");
+    setSlug(autoSlug(tc.name + "_copia"));
+    setDescription(tc.description || "");
+    setTagList(tc.tags);
+    setTagInput("");
+    const inp = (tc.inputPayload ?? {}) as Record<string, string>;
+    setInputValues(Object.fromEntries(Object.entries(inp).map(([k, v]) => [k, String(v ?? "")])));
+    const ev = tc.evaluationChecks || {};
+    setEvalState({
+      expectedEscalation: typeof ev.expectedEscalation === "boolean" ? ev.expectedEscalation : null,
+      expectedContainsAll: Array.isArray(ev.expectedContainsAll) ? ev.expectedContainsAll : [],
+      expectedContainsAny: Array.isArray(ev.expectedContainsAny) ? ev.expectedContainsAny : [],
+      expectedNotContains: Array.isArray(ev.expectedNotContains) ? ev.expectedNotContains : [],
+      expectedMaxLength: typeof ev.expectedMaxLength === "number" ? ev.expectedMaxLength : null,
+      checks: Array.isArray(ev.checks) ? ev.checks : [],
+    });
+    setShowForm(true);
+    setFormError(null);
   }
 
   async function handleSave() {
     setSaving(true);
-    setError(null);
+    setFormError(null);
     const payload = {
       agentId: selectedAgentId,
       name,
       slug,
       description: description || null,
-      tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
-      inputPayload: input,
+      tags: tagList,
+      inputPayload: inputValues,
       evaluationChecks: evalState,
     };
     const url = editingId ? `/api/test-cases/${editingId}` : "/api/test-cases";
@@ -128,7 +191,7 @@ export default function TestCasesPage() {
     const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
     const data = await res.json();
     setSaving(false);
-    if (!res.ok) { setError(data.error || "Error al guardar."); return; }
+    if (!res.ok) { setFormError(data.error || "Error al guardar."); return; }
     setShowForm(false);
     fetchCases();
   }
@@ -137,6 +200,17 @@ export default function TestCasesPage() {
     await fetch(`/api/test-cases/${id}`, { method: "DELETE" });
     setDeleteConfirmId(null);
     fetchCases();
+  }
+
+  function handleTagKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter" || e.key === ",") {
+      e.preventDefault();
+      const t = tagInput.trim().replace(/,$/, "");
+      if (t && !tagList.includes(t)) setTagList((prev) => [...prev, t]);
+      setTagInput("");
+    } else if (e.key === "Backspace" && !tagInput && tagList.length > 0) {
+      setTagList((prev) => prev.slice(0, -1));
+    }
   }
 
   function addCheck() {
@@ -165,6 +239,7 @@ export default function TestCasesPage() {
 
   const allTags = [...new Set(cases.flatMap((c) => c.tags))];
   const filteredCases = activeTagFilter ? cases.filter((c) => c.tags.includes(activeTagFilter)) : cases;
+  const activeFields = getFieldsForAgent(selectedAgentId);
 
   return (
     <AppShell eyebrow="Catalogo" title="Casos de prueba" description="Define casos reutilizables con payload y checks de evaluacion.">
@@ -212,9 +287,7 @@ export default function TestCasesPage() {
           )}
 
           {loading ? (
-            <div className="flex items-center gap-2 text-sm text-muted py-4">
-              <Loader2 className="h-4 w-4 animate-spin" /> Cargando...
-            </div>
+            <SkeletonTable rows={4} cols={2} />
           ) : filteredCases.length === 0 ? (
             <div className="rounded-[20px] border border-dashed border-border bg-panel-strong px-6 py-10">
               <p className="text-lg font-semibold">{activeTagFilter ? `Sin casos con tag "${activeTagFilter}"` : "No hay casos para este agente"}</p>
@@ -263,6 +336,9 @@ export default function TestCasesPage() {
                           </>
                         ) : (
                           <>
+                            <button onClick={(e) => { e.stopPropagation(); openDuplicate(tc); }} className="rounded-xl border border-border p-2 text-muted transition hover:border-accent/30 hover:text-accent" title="Duplicar">
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
                             <button onClick={(e) => { e.stopPropagation(); openEdit(tc); }} className="rounded-xl border border-border p-2 text-muted transition hover:border-accent/30 hover:text-accent">
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
@@ -276,23 +352,36 @@ export default function TestCasesPage() {
                     </div>
                     {expandedId === tc.id && (
                       <div className="border-t border-border px-5 py-4 space-y-3">
+                        {/* Short fields in grid */}
                         <div className="grid gap-3 md:grid-cols-2">
-                          <div><span className="text-xs font-semibold text-muted">Issue Key:</span> <span className="text-sm">{String((tc.inputPayload as Record<string, unknown>)?.issueKey || "—")}</span></div>
-                          <div><span className="text-xs font-semibold text-muted">Summary:</span> <span className="text-sm">{String((tc.inputPayload as Record<string, unknown>)?.summary || "—")}</span></div>
+                          {Object.entries(tc.inputPayload as Record<string, unknown>)
+                            .filter(([, v]) => typeof v === "string" && String(v).length < 120)
+                            .map(([key, val]) => (
+                              <div key={key}>
+                                <span className="text-xs font-semibold text-muted">{key}:</span>
+                                <span className="ml-1 text-sm">{String(val || "—")}</span>
+                              </div>
+                            ))}
                           {typeof (tc.evaluationChecks as Record<string, unknown>)?.expectedEscalation === "boolean" && (
-                            <div><span className="text-xs font-semibold text-muted">Escalation:</span> <span className={`text-sm font-medium ${(tc.evaluationChecks as Record<string, unknown>).expectedEscalation ? "text-warning" : "text-success"}`}>{(tc.evaluationChecks as Record<string, unknown>).expectedEscalation ? "Si" : "No"}</span></div>
+                            <div>
+                              <span className="text-xs font-semibold text-muted">Escalation:</span>
+                              <span className={`ml-1 text-sm font-medium ${(tc.evaluationChecks as Record<string, unknown>).expectedEscalation ? "text-warning" : "text-success"}`}>
+                                {(tc.evaluationChecks as Record<string, unknown>).expectedEscalation ? "Sí" : "No"}
+                              </span>
+                            </div>
                           )}
                         </div>
-                        {String((tc.inputPayload as Record<string, unknown>)?.latestCustomerMessage || "").length > 0 && (
-                          <div>
-                            <span className="text-xs font-semibold text-muted">Ultimo mensaje del cliente:</span>
-                            <p className="mt-1 rounded-xl border border-border bg-panel p-3 text-sm leading-5">{String((tc.inputPayload as Record<string, unknown>).latestCustomerMessage).slice(0, 300)}</p>
-                          </div>
-                        )}
-                        <div>
-                          <span className="text-xs font-semibold text-muted">Context (preview):</span>
-                          <pre className="mt-1 max-h-40 overflow-auto rounded-xl border border-border bg-panel p-3 font-mono text-xs leading-5">{String((tc.inputPayload as Record<string, unknown>)?.context || "—").slice(0, 500)}</pre>
-                        </div>
+                        {/* Long fields as pre */}
+                        {Object.entries(tc.inputPayload as Record<string, unknown>)
+                          .filter(([, v]) => typeof v === "string" && String(v).length >= 120)
+                          .map(([key, val]) => (
+                            <div key={key}>
+                              <span className="text-xs font-semibold text-muted">{key}:</span>
+                              <pre className="mt-1 max-h-40 overflow-auto rounded-xl border border-border bg-panel p-3 font-mono text-xs leading-5">
+                                {String(val).slice(0, 500)}
+                              </pre>
+                            </div>
+                          ))}
                         {Array.isArray((tc.evaluationChecks as Record<string, unknown>)?.checks) && ((tc.evaluationChecks as Record<string, unknown>).checks as EvalCheck[]).length > 0 && (
                           <div>
                             <span className="text-xs font-semibold text-muted">Evaluation Checks:</span>
@@ -324,7 +413,7 @@ export default function TestCasesPage() {
               <h2 className="text-xl font-semibold tracking-tight">{editingId ? "Editar caso" : "Nuevo caso"}</h2>
               <button onClick={() => setShowForm(false)} className="rounded-xl border border-border p-2 text-muted transition hover:text-foreground"><X className="h-4 w-4" /></button>
             </div>
-            {error && <p className="mb-4 rounded-[16px] border border-danger/30 bg-[color:var(--danger-soft,rgba(239,68,68,0.12))] px-4 py-3 text-sm">{error}</p>}
+            {formError && <p className="mb-4 rounded-[16px] border border-danger/30 bg-[color:var(--danger-soft,rgba(239,68,68,0.12))] px-4 py-3 text-sm">{formError}</p>}
 
             <div className="space-y-6">
               {/* Basic info */}
@@ -346,43 +435,59 @@ export default function TestCasesPage() {
                     <input value={description} onChange={(e) => setDescription(e.target.value)}
                       className="mt-1 w-full rounded-2xl border border-border bg-panel-strong px-4 py-3 text-sm outline-none focus:border-accent/50" />
                   </label>
-                  <label className="block md:col-span-2">
-                    <span className="text-xs font-semibold text-muted">Tags (separados por coma)</span>
-                    <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="escalation, es, bug"
-                      className="mt-1 w-full rounded-2xl border border-border bg-panel-strong px-4 py-3 text-sm outline-none focus:border-accent/50" />
-                  </label>
+
+                  {/* Tag pills input */}
+                  <div className="block md:col-span-2">
+                    <span className="text-xs font-semibold text-muted">Tags</span>
+                    <div className="mt-1 flex flex-wrap gap-1.5 rounded-2xl border border-border bg-panel-strong px-4 py-2.5 focus-within:border-accent/50 transition">
+                      {tagList.map((tag, i) => (
+                        <span key={i} className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent">
+                          {tag}
+                          <button type="button" onClick={() => setTagList((prev) => prev.filter((_, j) => j !== i))} className="hover:text-accent/60 transition">
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                      <input
+                        value={tagInput}
+                        onChange={(e) => setTagInput(e.target.value)}
+                        onKeyDown={handleTagKeyDown}
+                        placeholder={tagList.length === 0 ? "Escribe y presiona Enter o coma..." : ""}
+                        className="min-w-[160px] flex-1 bg-transparent text-sm outline-none placeholder:text-muted/50"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {/* Input payload */}
+              {/* Input payload — dynamic fields */}
               <div>
                 <h3 className="text-sm font-semibold uppercase tracking-[0.15em] text-muted mb-3">Input del agente</h3>
                 <div className="grid gap-4 md:grid-cols-2">
-                  <label className="block">
-                    <span className="text-xs font-semibold text-muted">Issue Key</span>
-                    <input value={input.issueKey} onChange={(e) => setInput({ ...input, issueKey: e.target.value })} placeholder="ESD-2002"
-                      className="mt-1 w-full rounded-2xl border border-border bg-panel-strong px-4 py-3 font-mono text-sm outline-none focus:border-accent/50" />
-                  </label>
-                  <label className="block">
-                    <span className="text-xs font-semibold text-muted">Issue ID</span>
-                    <input value={input.issueId} onChange={(e) => setInput({ ...input, issueId: e.target.value })} placeholder="200200"
-                      className="mt-1 w-full rounded-2xl border border-border bg-panel-strong px-4 py-3 font-mono text-sm outline-none focus:border-accent/50" />
-                  </label>
-                  <label className="block md:col-span-2">
-                    <span className="text-xs font-semibold text-muted">Summary</span>
-                    <input value={input.summary} onChange={(e) => setInput({ ...input, summary: e.target.value })}
-                      className="mt-1 w-full rounded-2xl border border-border bg-panel-strong px-4 py-3 text-sm outline-none focus:border-accent/50" />
-                  </label>
-                  <label className="block md:col-span-2">
-                    <span className="text-xs font-semibold text-muted">Context (contenido del ticket)</span>
-                    <textarea value={input.context} onChange={(e) => setInput({ ...input, context: e.target.value })} rows={8}
-                      className="mt-1 w-full rounded-2xl border border-border bg-panel-strong px-4 py-3 font-mono text-sm leading-6 outline-none focus:border-accent/50" />
-                  </label>
-                  <label className="block md:col-span-2">
-                    <span className="text-xs font-semibold text-muted">Ultimo mensaje del cliente</span>
-                    <textarea value={input.latestCustomerMessage} onChange={(e) => setInput({ ...input, latestCustomerMessage: e.target.value })} rows={2}
-                      className="mt-1 w-full rounded-2xl border border-border bg-panel-strong px-4 py-3 text-sm leading-6 outline-none focus:border-accent/50" />
-                  </label>
+                  {activeFields.map((field) =>
+                    field.type === "textarea" ? (
+                      <label key={field.key} className="block md:col-span-2">
+                        <span className="text-xs font-semibold text-muted">{field.label}{field.required && " *"}</span>
+                        <textarea
+                          value={inputValues[field.key] ?? ""}
+                          onChange={(e) => setInputValues({ ...inputValues, [field.key]: e.target.value })}
+                          placeholder={field.placeholder}
+                          rows={field.key === "context" ? 8 : 3}
+                          className="mt-1 w-full rounded-2xl border border-border bg-panel-strong px-4 py-3 font-mono text-sm leading-6 outline-none focus:border-accent/50"
+                        />
+                      </label>
+                    ) : (
+                      <label key={field.key} className="block">
+                        <span className="text-xs font-semibold text-muted">{field.label}{field.required && " *"}</span>
+                        <input
+                          value={inputValues[field.key] ?? ""}
+                          onChange={(e) => setInputValues({ ...inputValues, [field.key]: e.target.value })}
+                          placeholder={field.placeholder}
+                          className="mt-1 w-full rounded-2xl border border-border bg-panel-strong px-4 py-3 text-sm outline-none focus:border-accent/50"
+                        />
+                      </label>
+                    )
+                  )}
                 </div>
               </div>
 
@@ -407,7 +512,6 @@ export default function TestCasesPage() {
                   </label>
                 </div>
 
-                {/* String lists */}
                 {(["expectedContainsAll", "expectedContainsAny", "expectedNotContains"] as const).map((field) => (
                   <div key={field} className="mt-4">
                     <div className="flex items-center justify-between">
@@ -424,7 +528,6 @@ export default function TestCasesPage() {
                   </div>
                 ))}
 
-                {/* LLM checks */}
                 <div className="mt-4">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-muted">Checks LLM</span>

@@ -19,13 +19,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
   }
 
-  const { name, slug, description, n8nWorkflowId, webhookUrl, inputAdapter, supportsMockMode } = body as {
+  const { name, slug, description, n8nWorkflowId, webhookUrl, inputAdapter, inputSchema, supportsMockMode } = body as {
     name?: string;
     slug?: string;
     description?: string;
     n8nWorkflowId?: string;
     webhookUrl?: string;
     inputAdapter?: string;
+    inputSchema?: unknown;
     supportsMockMode?: boolean;
   };
 
@@ -35,7 +36,7 @@ export async function POST(request: Request) {
 
   try {
     const agent = await prisma.agent.create({
-      data: { name, slug, description, n8nWorkflowId, webhookUrl, inputAdapter, supportsMockMode },
+      data: { name, slug, description, n8nWorkflowId, webhookUrl, inputAdapter, inputSchema: inputSchema ?? undefined, supportsMockMode },
     });
     return NextResponse.json(agent, { status: 201 });
   } catch (err: unknown) {

@@ -33,6 +33,7 @@ model Agent {
   n8nWorkflowId    String?
   webhookUrl       String?
   inputAdapter     String?
+  inputSchema      Json?
   supportsMockMode Boolean     @default(true)
   enabled          Boolean     @default(true)
   createdAt        DateTime    @default(now())

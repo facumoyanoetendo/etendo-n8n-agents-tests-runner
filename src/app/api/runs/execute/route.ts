@@ -64,19 +64,14 @@ export async function POST(request: Request) {
     },
   });
 
-  // Build n8n payload
+  // Build n8n payload — spread all inputPayload fields generically
   const n8nCases = testCases.map((tc) => {
     const input = (tc.inputPayload ?? {}) as Record<string, unknown>;
     const evalChecks = (tc.evaluationChecks ?? {}) as Record<string, unknown>;
     return {
       name: tc.slug,
       description: tc.description || tc.name,
-      context: input.context || "",
-      issueKey: input.issueKey || "",
-      issueId: input.issueId || "",
-      summary: input.summary || "",
-      latestCustomerMessage: input.latestCustomerMessage || "",
-      expectedLanguage: evalChecks.expectedLanguage || input.expectedLanguage || "",
+      ...input,
       expectedEscalation: evalChecks.expectedEscalation ?? null,
       expectedContainsAll: evalChecks.expectedContainsAll ?? [],
       expectedContainsAny: evalChecks.expectedContainsAny ?? [],

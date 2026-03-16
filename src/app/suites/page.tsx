@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Plus, Pencil, Trash2, X, ChevronDown, GripVertical, Loader2, AlertTriangle, PlayCircle } from "lucide-react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Plus, Pencil, Trash2, X, ChevronDown, ChevronUp, Loader2, AlertTriangle, PlayCircle } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
-import { StatCard } from "@/components/ui";
+import { StatCard, SkeletonTable } from "@/components/ui";
 import Link from "next/link";
 
 type Agent = { id: string; name: string; slug: string };
@@ -22,8 +23,15 @@ type Suite = {
 type SuiteDetail = Suite & { suiteCases: SuiteCase[] };
 
 export default function SuitesPage() {
+  return <Suspense><SuitesPageInner /></Suspense>;
+}
+
+function SuitesPageInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
   const [agents, setAgents] = useState<Agent[]>([]);
-  const [selectedAgentId, setSelectedAgentId] = useState("");
+  const [selectedAgentId, setSelectedAgentId] = useState(searchParams.get("agentId") || "");
   const [suites, setSuites] = useState<Suite[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -44,8 +52,12 @@ export default function SuitesPage() {
     const res = await fetch("/api/agents");
     const data = await res.json();
     setAgents(data);
-    if (data.length > 0 && !selectedAgentId) setSelectedAgentId(data[0].id);
-  }, [selectedAgentId]);
+    if (data.length > 0 && !selectedAgentId) {
+      const fromUrl = searchParams.get("agentId");
+      const initial = fromUrl && data.some((a: Agent) => a.id === fromUrl) ? fromUrl : data[0].id;
+      setSelectedAgentId(initial);
+    }
+  }, [selectedAgentId, searchParams]);
 
   const fetchSuites = useCallback(async () => {
     if (!selectedAgentId) return;
@@ -57,7 +69,14 @@ export default function SuitesPage() {
   }, [selectedAgentId]);
 
   useEffect(() => { fetchAgents(); }, [fetchAgents]);
-  useEffect(() => { fetchSuites(); }, [fetchSuites]);
+  useEffect(() => {
+    fetchSuites();
+    if (selectedAgentId) {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("agentId", selectedAgentId);
+      router.replace(`?${params.toString()}`, { scroll: false });
+    }
+  }, [fetchSuites]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function loadSuiteDetail(id: string) {
     if (expandedId === id) { setExpandedId(null); setExpandedSuite(null); return; }
@@ -104,6 +123,13 @@ export default function SuitesPage() {
     if (idx === 0) return;
     const ids = [...selectedCaseIds];
     [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
+    setSelectedCaseIds(ids);
+  }
+
+  function moveCaseDown(idx: number) {
+    if (idx === selectedCaseIds.length - 1) return;
+    const ids = [...selectedCaseIds];
+    [ids[idx], ids[idx + 1]] = [ids[idx + 1], ids[idx]];
     setSelectedCaseIds(ids);
   }
 
@@ -165,9 +191,7 @@ export default function SuitesPage() {
           </div>
 
           {loading ? (
-            <div className="flex items-center gap-2 text-sm text-muted py-4">
-              <Loader2 className="h-4 w-4 animate-spin" /> Cargando...
-            </div>
+            <SkeletonTable rows={3} cols={3} />
           ) : suites.length === 0 ? (
             <div className="rounded-[20px] border border-dashed border-border bg-panel-strong px-6 py-10">
               <p className="text-lg font-semibold">No hay suites para este agente</p>
@@ -227,7 +251,7 @@ export default function SuitesPage() {
                           {expandedSuite.suiteCases.map((sc, idx) => (
                             <div key={sc.id} className="flex items-start gap-3 rounded-xl border border-border bg-panel px-4 py-3">
                               <span className="text-xs font-mono text-muted w-5 shrink-0 mt-0.5">{idx + 1}</span>
-                              <div className="min-w-0">
+                              <div className="min-w-0 flex-1">
                                 <div className="text-sm font-medium">{sc.testCase.name}</div>
                                 {sc.testCase.description && <div className="mt-0.5 text-xs text-muted">{sc.testCase.description}</div>}
                               </div>
@@ -293,9 +317,26 @@ export default function SuitesPage() {
                       const tc = availableCases.find((c) => c.id === id);
                       return (
                         <div key={id} className="flex items-center gap-2 rounded-xl border border-border bg-panel px-3 py-2">
-                          <button type="button" onClick={() => moveCaseUp(idx)} disabled={idx === 0} className="text-muted hover:text-foreground disabled:opacity-30">
-                            <GripVertical className="h-4 w-4" />
-                          </button>
+                          <div className="flex flex-col gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => moveCaseUp(idx)}
+                              disabled={idx === 0}
+                              className="text-muted hover:text-foreground disabled:opacity-30 transition"
+                              title="Subir"
+                            >
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveCaseDown(idx)}
+                              disabled={idx === selectedCaseIds.length - 1}
+                              className="text-muted hover:text-foreground disabled:opacity-30 transition"
+                              title="Bajar"
+                            >
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                           <span className="text-xs font-mono text-muted w-5">{idx + 1}</span>
                           <span className="text-sm">{tc?.name || id}</span>
                         </div>

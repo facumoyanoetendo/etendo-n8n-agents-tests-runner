@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
   Play, ChevronDown, ExternalLink, Clock, CheckCircle2, XCircle,
-  Loader2, StopCircle, ChevronUp, Filter,
+  Loader2, StopCircle, ChevronUp, Filter, AlertTriangle,
 } from "lucide-react";
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
@@ -33,6 +33,13 @@ type RunList = {
   page: number;
   totalPages: number;
   statusCounts: Record<string, number>;
+};
+
+type ConfirmState = {
+  agentName: string;
+  modeName: string;
+  caseCount: number;
+  label: string;
 };
 
 const statusConfig: Record<string, { icon: typeof Clock; color: string; label: string }> = {
@@ -73,7 +80,7 @@ function RunsPageInner() {
 
   const [executing, setExecuting] = useState(false);
   const [execError, setExecError] = useState<string | null>(null);
-  const [lastRunId, setLastRunId] = useState<string | null>(null);
+  const [confirmPending, setConfirmPending] = useState<ConfirmState | null>(null);
 
   const [runs, setRuns] = useState<Run[]>([]);
   const [runsTotal, setRunsTotal] = useState(0);
@@ -115,17 +122,49 @@ function RunsPageInner() {
   }, [selectedAgentId, runsPage, statusFilter]);
 
   useEffect(() => { fetchAgents(); }, [fetchAgents]);
-  useEffect(() => { fetchSuitesAndCases(); }, [fetchSuitesAndCases]);
+  useEffect(() => {
+    fetchSuitesAndCases();
+    // Sync agentId to URL
+    if (selectedAgentId) {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("agentId", selectedAgentId);
+      router.replace(`?${params.toString()}`, { scroll: false });
+    }
+  }, [fetchSuitesAndCases]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { fetchRuns(); }, [fetchRuns]);
 
   function toggleCase(id: string) {
     setSelectedCaseIds((prev) => prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]);
   }
 
-  async function handleExecute() {
+  function handleExecuteClick() {
+    setExecError(null);
+    if (mode === "suite" && !selectedSuiteId) {
+      setExecError("Selecciona una suite.");
+      return;
+    }
+    if (mode === "cases" && !selectedCaseIds.length) {
+      setExecError("Selecciona al menos un caso.");
+      return;
+    }
+    const agentName = agents.find((a) => a.id === selectedAgentId)?.name ?? selectedAgentId;
+    let caseCount = 0;
+    let modeName = "";
+    if (mode === "suite") {
+      const suite = suites.find((s) => s.id === selectedSuiteId);
+      caseCount = suite?._count.suiteCases ?? 0;
+      modeName = `Suite: ${suite?.name ?? selectedSuiteId}`;
+    } else {
+      caseCount = selectedCaseIds.length;
+      modeName = "Casos individuales";
+    }
+    setConfirmPending({ agentName, modeName, caseCount, label: runLabel });
+  }
+
+  async function doExecute() {
     setExecuting(true);
     setExecError(null);
-    setLastRunId(null);
+    setConfirmPending(null);
     const payload: Record<string, unknown> = {
       agentId: selectedAgentId,
       runLabel: runLabel || undefined,
@@ -133,12 +172,8 @@ function RunsPageInner() {
     };
     if (mode === "suite" && selectedSuiteId) {
       payload.suiteId = selectedSuiteId;
-    } else if (mode === "cases" && selectedCaseIds.length) {
-      payload.testCaseIds = selectedCaseIds;
     } else {
-      setExecError("Selecciona una suite o al menos un caso.");
-      setExecuting(false);
-      return;
+      payload.testCaseIds = selectedCaseIds;
     }
 
     try {
@@ -160,12 +195,10 @@ function RunsPageInner() {
     }
   }
 
-  // Stats from API statusCounts (global, not just current page)
   const totalRunning = (statusCounts.running ?? 0) + (statusCounts.pending ?? 0);
   const totalCompleted = statusCounts.completed ?? 0;
   const totalFailed = statusCounts.failed ?? 0;
 
-  // Whether any run has a non-empty label (to decide whether to show Label column)
   const hasAnyLabel = runs.some((r) => {
     const s = r.summary as Record<string, unknown> | null;
     return s?.runLabel && s.runLabel !== "";
@@ -294,22 +327,49 @@ function RunsPageInner() {
                 </div>
               )}
 
-              <div className="mt-5 flex flex-wrap items-center gap-3">
+              <div className="mt-5">
                 <button
-                  onClick={handleExecute}
+                  onClick={handleExecuteClick}
                   disabled={executing}
                   className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-3 text-sm font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {executing ? <><Loader2 className="h-4 w-4 animate-spin" /> Ejecutando...</> : <><Play className="h-4 w-4" /> Ejecutar</>}
                 </button>
-                {lastRunId && (
-                  <Link href={`/runs/${lastRunId}`} className="inline-flex items-center gap-2 text-sm font-medium text-accent hover:underline">
-                    Ver resultado <ExternalLink className="h-3.5 w-3.5" />
-                  </Link>
-                )}
               </div>
 
               {execError && <p className="mt-4 rounded-[16px] border border-danger/30 bg-[color:var(--danger-soft,rgba(239,68,68,0.12))] px-4 py-3 text-sm">{execError}</p>}
+
+              {/* Confirmation panel */}
+              {confirmPending && (
+                <div className="mt-4 rounded-[20px] border border-warning/30 bg-[color:var(--warning-soft,rgba(245,158,11,0.10))] px-5 py-4">
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle className="h-4 w-4 text-warning shrink-0 mt-0.5" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-foreground">Confirmar ejecución</p>
+                      <div className="mt-2 grid gap-1 text-xs text-muted">
+                        <div><span className="font-medium text-foreground">Agente:</span> {confirmPending.agentName}</div>
+                        <div><span className="font-medium text-foreground">Modo:</span> {confirmPending.modeName}</div>
+                        <div><span className="font-medium text-foreground">Casos:</span> {confirmPending.caseCount}</div>
+                        {confirmPending.label && <div><span className="font-medium text-foreground">Label:</span> {confirmPending.label}</div>}
+                      </div>
+                      <div className="mt-3 flex gap-2">
+                        <button
+                          onClick={doExecute}
+                          className="inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:brightness-110"
+                        >
+                          <Play className="h-3.5 w-3.5" /> Confirmar
+                        </button>
+                        <button
+                          onClick={() => setConfirmPending(null)}
+                          className="rounded-full border border-border bg-panel px-4 py-2 text-xs font-medium text-muted transition hover:text-foreground"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </section>
