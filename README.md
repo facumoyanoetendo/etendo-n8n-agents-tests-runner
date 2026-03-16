@@ -1,36 +1,101 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Agent Test UI
 
-## Getting Started
+Interfaz web para gestionar y ejecutar pruebas automatizadas sobre agentes de IA desplegados en n8n. Permite crear casos de prueba, agruparlos en suites, lanzar ejecuciones contra el agente real y ver los resultados con evaluaciones deterministas y por LLM.
 
-First, run the development server:
+## Requisitos previos
+
+- Node.js 18+
+- PostgreSQL (local para desarrollo, o un servicio como [Neon](https://neon.tech) para producción)
+
+## Instalacion
+
+```bash
+git clone <repo-url>
+cd agent-test-ui
+npm install
+```
+
+## Configuracion
+
+Copia el archivo `.env.example` o crea un `.env` en la raiz del proyecto:
+
+```env
+# Base de datos
+DATABASE_URL="postgresql://postgres:password@localhost:5432/agent_test_ui"
+
+# URL del webhook de n8n que ejecuta las pruebas
+N8N_JIRA_TEST_RUNNER_URL="https://tu-n8n.com/webhook/jira-agent-test-runner"
+
+# Autenticacion (obligatorio)
+AUTH_USERNAME=admin
+AUTH_PASSWORD=tu-contraseña
+AUTH_SECRET=cadena-aleatoria-de-32-chars
+```
+
+Para generar `AUTH_SECRET`:
+
+```bash
+openssl rand -base64 32
+```
+
+## Base de datos
+
+Crear la base de datos y aplicar las migraciones:
+
+```bash
+# Crear la DB (si no existe)
+createdb agent_test_ui
+
+# Aplicar migraciones
+npx prisma migrate deploy
+
+# (Opcional) Cargar datos de ejemplo
+npx tsx prisma/seed.ts
+```
+
+## Desarrollo
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Abrir [http://localhost:3000](http://localhost:3000). La app pedira usuario y contraseña (los que configuraste en `.env`).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Secciones de la app
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Seccion | Que hace |
+|---|---|
+| **Resumen** | Dashboard con metricas generales |
+| **Agentes** | CRUD de agentes. Cada agente apunta a un webhook de n8n |
+| **Casos** | Crear/editar casos de prueba con payload de entrada y checks de evaluacion |
+| **Suites** | Agrupar casos de prueba en suites reutilizables |
+| **Runs** | Ejecutar suites contra un agente, ver historial y resultados detallados |
 
-## Learn More
+## Deploy en Vercel
 
-To learn more about Next.js, take a look at the following resources:
+1. Crea una base de datos PostgreSQL en [Neon](https://neon.tech) (free tier disponible)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+2. Aplica las migraciones contra la DB de produccion:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+   ```bash
+   DATABASE_URL="postgresql://...tu-url-de-neon..." npx prisma migrate deploy
+   ```
 
-## Deploy on Vercel
+3. En Vercel, configura estas variables de entorno (Settings > Environment Variables):
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+   | Variable | Valor |
+   |---|---|
+   | `DATABASE_URL` | Connection string de Neon |
+   | `N8N_JIRA_TEST_RUNNER_URL` | URL del webhook de n8n |
+   | `AUTH_USERNAME` | Usuario para el login |
+   | `AUTH_PASSWORD` | Contraseña para el login |
+   | `AUTH_SECRET` | `openssl rand -base64 32` |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+4. Despliega. El build genera el Prisma Client automaticamente.
+
+## Stack
+
+- **Next.js 16** + React 19
+- **Prisma 7** + PostgreSQL
+- **Tailwind CSS 4**
+- Autenticacion por cookie firmada (HMAC-SHA256), sin dependencias externas

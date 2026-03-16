@@ -1,0 +1,125 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AgentMode {
+  mock
+  real
+}
+
+enum TestRunStatus {
+  pending
+  running
+  completed
+  failed
+  stopped
+}
+
+model Agent {
+  id               String      @id @default(cuid())
+  name             String
+  slug             String      @unique
+  description      String?
+  n8nWorkflowId    String?
+  webhookUrl       String?
+  inputAdapter     String?
+  supportsMockMode Boolean     @default(true)
+  enabled          Boolean     @default(true)
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+  testCases        TestCase[]
+  testSuites       TestSuite[]
+  testRuns         TestRun[]
+}
+
+model TestCase {
+  id               String          @id @default(cuid())
+  agentId          String
+  name             String
+  slug             String
+  description      String?
+  inputPayload     Json
+  evaluationChecks Json
+  tags             String[]        @default([])
+  enabled          Boolean         @default(true)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  agent            Agent           @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  suiteCases       TestSuiteCase[]
+  testResults      TestResult[]
+
+  @@unique([agentId, slug])
+}
+
+model TestSuite {
+  id          String          @id @default(cuid())
+  agentId     String
+  name        String
+  slug        String
+  description String?
+  enabled     Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  agent       Agent           @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  suiteCases  TestSuiteCase[]
+  testRuns    TestRun[]
+
+  @@unique([agentId, slug])
+}
+
+model TestSuiteCase {
+  id         String   @id @default(cuid())
+  suiteId    String
+  testCaseId String
+  order      Int      @default(0)
+  suite      TestSuite @relation(fields: [suiteId], references: [id], onDelete: Cascade)
+  testCase   TestCase  @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
+
+  @@unique([suiteId, testCaseId])
+  @@index([suiteId, order])
+}
+
+model TestRun {
+  id          String        @id @default(cuid())
+  agentId     String
+  suiteId     String?
+  mode        AgentMode
+  status      TestRunStatus @default(pending)
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  summary     Json?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  agent       Agent         @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  suite       TestSuite?    @relation(fields: [suiteId], references: [id], onDelete: SetNull)
+  testResults TestResult[]
+}
+
+model TestResult {
+  id          String   @id @default(cuid())
+  testRunId   String
+  testCaseId  String
+  passed      Boolean
+  score       Float?
+  inputSent   Json?
+  agentOutput Json?
+  checks      Json?
+  warnings    Json?
+  artifacts   Json?
+  createdAt   DateTime @default(now())
+  testRun     TestRun  @relation(fields: [testRunId], references: [id], onDelete: Cascade)
+  testCase    TestCase @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
+
+  @@index([testRunId])
+  @@index([testCaseId])
+}
